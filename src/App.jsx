@@ -1,33 +1,24 @@
 import { useState, useEffect, useRef } from "react";
 import PhoneDemo from "./components/PhoneDemo";
 import { Controls, HowItWorks } from "./components/Controls";
+import { DEMO_RIDE, RIDE_TIMEOUT_SEC, SAFE_MODE_SPEED_KMH } from "./constants/ride";
+import {
+  cancelSpeech, createRecognition, matchVoiceCommand, readTranscripts,
+  speak, tryStartRecognition, tryStopRecognition
+} from "./lib/speech";
 import "./index.css";
-
-// "accept" gets misheard as "except", "a cept", "axept" etc — cover all phonetic variants
-const ACCEPT_WORDS = [
-  "accept", "except", "axcept", "a cept", "aksept", "acept", "xcept",
-  "ok", "okay", "yes", "yep", "sure",
-  "haan", "haa", "han", "ha", "hna",   // हाँ variants
-  "theek", "theek hai", "thik", "le lo", "sahi", "bilkul"
-];
-
-const REJECT_WORDS = [
-  "reject", "no", "nope", "cancel", "skip", "don't", "dont",
-  "nahi", "nahi chahiye", "mat lo", "nahin", "nhi", "nah",   // नहीं variants
-  "band karo", "chhodo", "rehne do"
-];
 
 export default function App() {
   const [speed, setSpeed] = useState(0);
   const [rideActive, setRideActive] = useState(false);
-  const [timerSec, setTimerSec] = useState(15);
+  const [timerSec, setTimerSec] = useState(RIDE_TIMEOUT_SEC);
   const [voiceLog, setVoiceLog] = useState(["// waiting for activity..."]);
   const [listening, setListening] = useState(false);
   const [heardText, setHeardText] = useState("");
   const [rideResult, setRideResult] = useState(null);
   const [speechSupported, setSpeechSupported] = useState(true);
 
-  const safeModeOn = speed >= 20;
+  const safeModeOn = speed >= SAFE_MODE_SPEED_KMH;
   const recognitionRef = useRef(null);
   const timerRef = useRef(null);
   const shouldRestartRef = useRef(false);
@@ -40,7 +31,7 @@ export default function App() {
   // ── TIMER ──
   useEffect(() => {
     if (rideActive) {
-      setTimerSec(15);
+      setTimerSec(RIDE_TIMEOUT_SEC);
       timerRef.current = setInterval(() => {
         setTimerSec((s) => {
           if (s <= 1) { clearInterval(timerRef.current); handleDismiss("expired"); return 0; }
@@ -53,14 +44,9 @@ export default function App() {
 
   // ── SPEECH RECOGNITION — dual language ──
   useEffect(() => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { setSpeechSupported(false); log("⚠ Use Chrome/Edge for voice support"); return; }
-
-    const rec = new SR();
-    rec.continuous = true;
-    rec.interimResults = true;
     // en-IN picks up both English and Hindi naturally
-    rec.lang = "en-IN";
+    const rec = createRecognition({ lang: "en-IN" });
+    if (!rec) { setSpeechSupported(false); log("⚠ Use Chrome/Edge for voice support"); return; }
 
     rec.onstart = () => {
       setListening(true);
@@ -69,7 +55,7 @@ export default function App() {
 
     rec.onend = () => {
       if (shouldRestartRef.current) {
-        try { rec.start(); } catch (e) {}
+        tryStartRecognition(rec);
       } else {
         setListening(false);
       }
@@ -82,31 +68,20 @@ export default function App() {
     };
 
     rec.onresult = (e) => {
-      let interim = "", final = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript.trim().toLowerCase();
-        if (e.results[i].isFinal) final += " " + t;
-        else interim += " " + t;
-      }
+      const { final, interim } = readTranscripts(e);
 
-      const heard = (final || interim).trim();
+      const heard = final || interim;
       if (heard) {
         setHeardText(heard);
         log(`👂 "${heard}"`);
       }
 
-      const combined = (final + " " + interim).toLowerCase();
-
-      if (ACCEPT_WORDS.some((w) => combined.includes(w))) {
-        log("✅ Accept detected!");
-        window.speechSynthesis.cancel();
+      const outcome = matchVoiceCommand(final + " " + interim);
+      if (outcome) {
+        log(outcome === "accepted" ? "✅ Accept detected!" : "❌ Reject detected!");
+        cancelSpeech();
         stopMic();
-        setTimeout(() => handleAccept("voice 🎤"), 300);
-      } else if (REJECT_WORDS.some((w) => combined.includes(w))) {
-        log("❌ Reject detected!");
-        window.speechSynthesis.cancel();
-        stopMic();
-        setTimeout(() => handleReject("voice 🎤"), 300);
+        setTimeout(() => resolveRide(outcome, "voice 🎤"), 300);
       }
     };
 
@@ -116,12 +91,12 @@ export default function App() {
   const startMic = () => {
     if (!recognitionRef.current) return;
     shouldRestartRef.current = true;
-    try { recognitionRef.current.start(); } catch (e) {}
+    tryStartRecognition(recognitionRef.current);
   };
 
   const stopMic = () => {
     shouldRestartRef.current = false;
-    try { recognitionRef.current?.stop(); } catch (e) {}
+    tryStopRecognition(recognitionRef.current);
     setListening(false);
   };
 
@@ -133,23 +108,16 @@ export default function App() {
     setRideResult(null);
     setHeardText("");
     log("🛺 Ride request — TTS reading aloud");
-    speakRide();
+    speak(DEMO_RIDE.speech);
     if (safeModeOn && !listening) startMic();
   };
 
-  const handleAccept = (src = "button") => {
-    window.speechSynthesis.cancel();
+  // outcome: "accepted" | "rejected"
+  const resolveRide = (outcome, src = "button") => {
+    cancelSpeech();
     clearInterval(timerRef.current);
-    setRideResult("accepted");
-    log(`✓ Accepted via ${src}`);
-    setTimeout(() => handleDismiss(), 2000);
-  };
-
-  const handleReject = (src = "button") => {
-    window.speechSynthesis.cancel();
-    clearInterval(timerRef.current);
-    setRideResult("rejected");
-    log(`✗ Rejected via ${src}`);
+    setRideResult(outcome);
+    log(outcome === "accepted" ? `✓ Accepted via ${src}` : `✗ Rejected via ${src}`);
     setTimeout(() => handleDismiss(), 2000);
   };
 
@@ -161,15 +129,11 @@ export default function App() {
     stopMic();
   };
 
-  const speakRide = () => {
-    if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(
-      "नई सवारी। Cyber Hub से Ambience Mall। 4 किलोमीटर। 89 रुपये। बोलिए — हाँ या नहीं।"
-    );
-    u.lang = "hi-IN";
-    u.rate = 0.88;
-    window.speechSynthesis.speak(u);
+  // Both phones render the same ride state — only the variant differs.
+  const phoneProps = {
+    speed, rideActive, timerSec, safeModeOn, rideResult, heardText, listening,
+    onAccept: () => resolveRide("accepted", "button"),
+    onReject: () => resolveRide("rejected", "button"),
   };
 
   return (
@@ -204,13 +168,9 @@ export default function App() {
       <section className="compare-wrap">
         <div className="section-eyebrow">Interactive Demo</div>
         <div className="demo-layout">
-          <PhoneDemo variant="before" speed={speed} rideActive={rideActive} timerSec={timerSec} safeModeOn={safeModeOn}
-            onAccept={() => handleAccept("button")} onReject={() => handleReject("button")}
-            rideResult={rideResult} heardText={heardText} listening={listening} />
+          <PhoneDemo variant="before" {...phoneProps} />
           <div className="vs-col"><div className="vs-badge">VS</div></div>
-          <PhoneDemo variant="after" speed={speed} rideActive={rideActive} timerSec={timerSec} safeModeOn={safeModeOn}
-            onAccept={() => handleAccept("button")} onReject={() => handleReject("button")}
-            rideResult={rideResult} heardText={heardText} listening={listening} />
+          <PhoneDemo variant="after" {...phoneProps} />
         </div>
       </section>
 
