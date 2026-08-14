@@ -383,6 +383,21 @@ input[type=range] {
   margin-top: 10px; line-height: 1.6;
 }
 
+.ctrl-error {
+  font-family: var(--mono); font-size: 10px; color: var(--red);
+  background: var(--red-bg); border: 1px solid var(--red-bd);
+  border-radius: 6px; padding: 7px 10px; margin-top: 10px; line-height: 1.5;
+}
+
+.app-crash {
+  max-width: 520px; margin: 80px auto; padding: 24px;
+  border: 1px solid var(--red-bd); background: var(--red-bg);
+  border-radius: 10px; font-family: var(--mono); font-size: 12px;
+  line-height: 1.7;
+}
+.app-crash h2 { font-size: 15px; margin-bottom: 10px; color: var(--red); }
+.app-crash pre { white-space: pre-wrap; color: var(--muted); margin-top: 10px; }
+
 .voice-log-box {
   background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
   padding: 10px 14px; font-family: var(--mono); font-size: 10px;

@@ -17,6 +17,21 @@ const REJECT_WORDS = [
   "band karo", "chhodo", "rehne do"
 ];
 
+const MAX_MIC_RESTARTS = 5;
+
+const MIC_ERROR_HINTS = {
+  "not-allowed": "Microphone blocked — allow mic access in browser settings.",
+  "service-not-allowed": "Speech service blocked by the browser or OS.",
+  "audio-capture": "No microphone found — check your input device.",
+  network: "Speech recognition network error — check your connection.",
+  aborted: "Microphone stopped.",
+};
+
+const describeError = (err) => {
+  if (err instanceof Error) return `${err.name}: ${err.message}`;
+  return String(err);
+};
+
 export default function App() {
   const [speed, setSpeed] = useState(0);
   const [rideActive, setRideActive] = useState(false);
@@ -26,11 +41,13 @@ export default function App() {
   const [heardText, setHeardText] = useState("");
   const [rideResult, setRideResult] = useState(null);
   const [speechSupported, setSpeechSupported] = useState(true);
+  const [voiceError, setVoiceError] = useState(null);
 
   const safeModeOn = speed >= 20;
   const recognitionRef = useRef(null);
   const timerRef = useRef(null);
   const shouldRestartRef = useRef(false);
+  const restartCountRef = useRef(0);
 
   const log = (msg) => {
     const ts = new Date().toLocaleTimeString("en-IN");
@@ -54,9 +71,22 @@ export default function App() {
   // ── SPEECH RECOGNITION — dual language ──
   useEffect(() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { setSpeechSupported(false); log("⚠ Use Chrome/Edge for voice support"); return; }
+    if (!SR) {
+      setSpeechSupported(false);
+      setVoiceError("Speech recognition is not available in this browser — use Chrome or Edge.");
+      log("⚠ Use Chrome/Edge for voice support");
+      return;
+    }
 
-    const rec = new SR();
+    let rec;
+    try {
+      rec = new SR();
+    } catch (err) {
+      setSpeechSupported(false);
+      setVoiceError(`Could not initialise speech recognition: ${describeError(err)}`);
+      log("⚠ Speech recognition init failed: " + describeError(err));
+      return;
+    }
     rec.continuous = true;
     rec.interimResults = true;
     // en-IN picks up both English and Hindi naturally
@@ -64,21 +94,43 @@ export default function App() {
 
     rec.onstart = () => {
       setListening(true);
+      restartCountRef.current = 0;
+      setVoiceError(null);
       log("🎤 सुन रहा हूँ — say: accept / हाँ / reject / नहीं");
     };
 
     rec.onend = () => {
-      if (shouldRestartRef.current) {
-        try { rec.start(); } catch (e) {}
-      } else {
+      if (!shouldRestartRef.current) {
         setListening(false);
+        return;
+      }
+      if (restartCountRef.current >= MAX_MIC_RESTARTS) {
+        shouldRestartRef.current = false;
+        setListening(false);
+        setVoiceError("Microphone kept disconnecting — tap the mic button to try again.");
+        log("⚠ Mic restarted too many times — giving up");
+        return;
+      }
+      restartCountRef.current += 1;
+      try {
+        rec.start();
+      } catch (err) {
+        shouldRestartRef.current = false;
+        setListening(false);
+        setVoiceError(`Microphone could not be restarted: ${describeError(err)}`);
+        log("⚠ Mic restart failed: " + describeError(err));
       }
     };
 
     rec.onerror = (e) => {
-      if (e.error === "no-speech") return; // ignore silence, don't log
-      log("Mic: " + e.error + (e.error === "not-allowed" ? " — allow mic in browser settings" : ""));
-      if (e.error !== "no-speech") { shouldRestartRef.current = false; setListening(false); }
+      if (e.error === "no-speech") return; // silence is expected, keep listening
+      const message = MIC_ERROR_HINTS[e.error] || `Microphone error: ${e.error}`;
+      log("Mic: " + message);
+      if (e.error === "aborted") return; // caused by our own stopMic()
+      shouldRestartRef.current = false;
+      setListening(false);
+      setVoiceError(message);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") setSpeechSupported(false);
     };
 
     rec.onresult = (e) => {
@@ -99,29 +151,59 @@ export default function App() {
 
       if (ACCEPT_WORDS.some((w) => combined.includes(w))) {
         log("✅ Accept detected!");
-        window.speechSynthesis.cancel();
+        cancelSpeech();
         stopMic();
         setTimeout(() => handleAccept("voice 🎤"), 300);
       } else if (REJECT_WORDS.some((w) => combined.includes(w))) {
         log("❌ Reject detected!");
-        window.speechSynthesis.cancel();
+        cancelSpeech();
         stopMic();
         setTimeout(() => handleReject("voice 🎤"), 300);
       }
     };
 
     recognitionRef.current = rec;
+
+    return () => {
+      shouldRestartRef.current = false;
+      try {
+        rec.abort();
+      } catch (err) {
+        console.warn("SafeDrive: could not abort speech recognition", err);
+      }
+    };
   }, []);
 
   const startMic = () => {
-    if (!recognitionRef.current) return;
+    if (!recognitionRef.current) {
+      setVoiceError("Speech recognition is unavailable in this browser — use Chrome or Edge.");
+      log("⚠ Cannot start mic — speech recognition unavailable");
+      return;
+    }
     shouldRestartRef.current = true;
-    try { recognitionRef.current.start(); } catch (e) {}
+    restartCountRef.current = 0;
+    try {
+      recognitionRef.current.start();
+    } catch (err) {
+      // start() throws InvalidStateError when recognition is already running
+      if (err?.name === "InvalidStateError") {
+        setListening(true);
+        return;
+      }
+      shouldRestartRef.current = false;
+      setListening(false);
+      setVoiceError(`Could not start the microphone: ${describeError(err)}`);
+      log("⚠ Mic start failed: " + describeError(err));
+    }
   };
 
   const stopMic = () => {
     shouldRestartRef.current = false;
-    try { recognitionRef.current?.stop(); } catch (e) {}
+    try {
+      recognitionRef.current?.stop();
+    } catch (err) {
+      log("⚠ Mic stop failed: " + describeError(err));
+    }
     setListening(false);
   };
 
@@ -132,13 +214,14 @@ export default function App() {
     setRideActive(true);
     setRideResult(null);
     setHeardText("");
+    setVoiceError(null);
     log("🛺 Ride request — TTS reading aloud");
     speakRide();
     if (safeModeOn && !listening) startMic();
   };
 
   const handleAccept = (src = "button") => {
-    window.speechSynthesis.cancel();
+    cancelSpeech();
     clearInterval(timerRef.current);
     setRideResult("accepted");
     log(`✓ Accepted via ${src}`);
@@ -146,7 +229,7 @@ export default function App() {
   };
 
   const handleReject = (src = "button") => {
-    window.speechSynthesis.cancel();
+    cancelSpeech();
     clearInterval(timerRef.current);
     setRideResult("rejected");
     log(`✗ Rejected via ${src}`);
@@ -162,14 +245,34 @@ export default function App() {
   };
 
   const speakRide = () => {
+    if (!("speechSynthesis" in window)) {
+      log("⚠ Read-aloud unavailable — browser has no speech synthesis");
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(
+        "नई सवारी। Cyber Hub से Ambience Mall। 4 किलोमीटर। 89 रुपये। बोलिए — हाँ या नहीं।"
+      );
+      u.lang = "hi-IN";
+      u.rate = 0.88;
+      u.onerror = (e) => {
+        if (e.error === "interrupted" || e.error === "canceled") return; // we cancel on purpose
+        log("⚠ Read-aloud failed: " + (e.error || "unknown error"));
+      };
+      window.speechSynthesis.speak(u);
+    } catch (err) {
+      log("⚠ Read-aloud failed: " + describeError(err));
+    }
+  };
+
+  const cancelSpeech = () => {
     if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(
-      "नई सवारी। Cyber Hub से Ambience Mall। 4 किलोमीटर। 89 रुपये। बोलिए — हाँ या नहीं।"
-    );
-    u.lang = "hi-IN";
-    u.rate = 0.88;
-    window.speechSynthesis.speak(u);
+    try {
+      window.speechSynthesis.cancel();
+    } catch (err) {
+      log("⚠ Could not stop read-aloud: " + describeError(err));
+    }
   };
 
   return (
@@ -216,7 +319,7 @@ export default function App() {
 
       <Controls speed={speed} onSpeedChange={setSpeed} onTriggerRide={triggerRide}
         onToggleMic={toggleMic} listening={listening} voiceLog={voiceLog}
-        rideActive={rideActive} speechSupported={speechSupported} />
+        rideActive={rideActive} speechSupported={speechSupported} voiceError={voiceError} />
 
       <hr className="divider" />
       <HowItWorks />
