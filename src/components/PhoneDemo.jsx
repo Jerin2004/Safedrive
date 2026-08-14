@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import RideCard from "./RideCard";
+import { DEMO_RIDE, SAFE_MODE_SPEED_KMH, timerPercent } from "../constants/ride";
 
 function MapArea({ speed, variant, safeModeOn }) {
   const carRef = useRef(null);
@@ -73,62 +75,21 @@ function WaveAnimation() {
   );
 }
 
-// ── BEFORE PHONE: shows buttons always (this is the dangerous UX) ──
-function BeforeRideCard({ timerSec, onAccept, onReject }) {
-  const pct = (timerSec / 15) * 100;
-  return (
-    <div className="pride-card">
-      <div className="prc-header">
-        <div className="prc-dot" />
-        <span className="prc-title">New Ride</span>
-        <span className="timer-label">{timerSec}s</span>
-      </div>
-      <div className="prc-row"><div className="prc-pip g" /><span>Cyber Hub, Gurugram</span></div>
-      <div className="prc-row" style={{ marginTop: 3 }}><div className="prc-pip r" /><span>Ambience Mall</span></div>
-      <div className="prc-fare">₹89 <span>4.2km · 12min</span></div>
-      <div className="ptimer-bar"><div className="ptimer-fill" style={{ width: pct + "%" }} /></div>
-      {/* Always shows buttons — this is the problem */}
-      <div className="pbtns">
-        <button className="pbtn rej" onClick={onReject}>Reject</button>
-        <button className="pbtn acc" onClick={onAccept}>Accept</button>
-      </div>
-    </div>
-  );
-}
-
 // ── AFTER PHONE: below 20 = buttons OK, above 20 = ONLY voice, no buttons at all ──
 function AfterRideCard({ timerSec, safeModeOn, onAccept, onReject, heardText, listening, rideResult }) {
-  const pct = (timerSec / 15) * 100;
-
   // STOPPED / SLOW — normal buttons fine
   if (!safeModeOn) {
-    return (
-      <div className="pride-card">
-        <div className="prc-header">
-          <div className="prc-dot" />
-          <span className="prc-title">New Ride</span>
-          <span className="timer-label">{timerSec}s</span>
-        </div>
-        <div className="prc-row"><div className="prc-pip g" /><span>Cyber Hub, Gurugram</span></div>
-        <div className="prc-row" style={{ marginTop: 3 }}><div className="prc-pip r" /><span>Ambience Mall</span></div>
-        <div className="prc-fare">₹89 <span>4.2km · 12min</span></div>
-        <div className="ptimer-bar"><div className="ptimer-fill" style={{ width: pct + "%" }} /></div>
-        <div className="pbtns">
-          <button className="pbtn rej" onClick={onReject}>Reject</button>
-          <button className="pbtn acc" onClick={onAccept}>Accept</button>
-        </div>
-      </div>
-    );
+    return <RideCard timerSec={timerSec} onAccept={onAccept} onReject={onReject} />;
   }
 
   // DRIVING (≥20 km/h) — full screen voice takeover, zero buttons
   return (
     <div className="voice-screen">
       <div className="voice-ride-info">
-        <div className="vri-row"><div className="prc-pip g" /><span>Cyber Hub</span></div>
-        <div className="vri-row"><div className="prc-pip r" /><span>Ambience Mall</span></div>
-        <div className="vri-fare">₹89 &nbsp;<span>4.2km</span></div>
-        <div className="vtimer-bar"><div className="vtimer-fill" style={{ width: pct + "%" }} /></div>
+        <div className="vri-row"><div className="prc-pip g" /><span>{DEMO_RIDE.pickupShort}</span></div>
+        <div className="vri-row"><div className="prc-pip r" /><span>{DEMO_RIDE.drop}</span></div>
+        <div className="vri-fare">{DEMO_RIDE.fare} &nbsp;<span>{DEMO_RIDE.distance}</span></div>
+        <div className="vtimer-bar"><div className="vtimer-fill" style={{ width: timerPercent(timerSec) + "%" }} /></div>
       </div>
 
       <div className={`vring ${rideResult ? "heard" : ""}`}>
@@ -156,7 +117,7 @@ export default function PhoneDemo({
   onAccept, onReject, rideResult, heardText, listening
 }) {
   const isBefore = variant === "before";
-  const showDanger = isBefore && rideActive && speed >= 20;
+  const showDanger = isBefore && rideActive && speed >= SAFE_MODE_SPEED_KMH;
 
   return (
     <div className="phone-col">
@@ -180,8 +141,9 @@ export default function PhoneDemo({
 
           {rideActive && (
             <div className="pride-overlay show">
+              {/* BEFORE phone always shows buttons — this is the dangerous UX */}
               {isBefore
-                ? <BeforeRideCard timerSec={timerSec} onAccept={onAccept} onReject={onReject} />
+                ? <RideCard timerSec={timerSec} onAccept={onAccept} onReject={onReject} />
                 : <AfterRideCard timerSec={timerSec} safeModeOn={safeModeOn} onAccept={onAccept} onReject={onReject} heardText={heardText} listening={listening} rideResult={rideResult} />
               }
             </div>

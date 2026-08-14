@@ -1,3 +1,5 @@
+import { SAFE_MODE_SPEED_KMH } from "../constants/ride";
+
 export function Controls({ speed, onSpeedChange, onTriggerRide, onToggleMic, listening, voiceLog, rideActive }) {
   return (
     <section className="controls-wrap">
@@ -13,7 +15,7 @@ export function Controls({ speed, onSpeedChange, onTriggerRide, onToggleMic, lis
           />
           <div className="speed-hints">
             <span>stopped</span>
-            <span style={{ color: "var(--amber)" }}>20 = safe mode</span>
+            <span style={{ color: "var(--amber)" }}>{SAFE_MODE_SPEED_KMH} = safe mode</span>
             <span>60 km/h</span>
           </div>
         </div>
