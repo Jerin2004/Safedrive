@@ -1,4 +1,7 @@
-export function Controls({ speed, onSpeedChange, onTriggerRide, onToggleMic, listening, voiceLog, rideActive }) {
+export function Controls({
+  speed, onSpeedChange, onTriggerRide, onToggleMic, listening, voiceLog,
+  rideActive, speechSupported = true, voiceError = null
+}) {
   return (
     <section className="controls-wrap">
       <div className="controls-grid">
@@ -27,9 +30,11 @@ export function Controls({ speed, onSpeedChange, onTriggerRide, onToggleMic, lis
             className={`mic-btn-ctrl ${listening ? "active" : ""}`}
             onClick={onToggleMic}
             style={{ marginTop: 8 }}
+            disabled={!speechSupported}
           >
             🎤 {listening ? "Listening… tap to stop" : "Start voice recognition"}
           </button>
+          {voiceError && <p className="ctrl-error" role="alert">⚠ {voiceError}</p>}
           <p className="ctrl-hint">Works in Chrome / Edge. Say: accept, reject, हाँ, नहीं</p>
         </div>
 
